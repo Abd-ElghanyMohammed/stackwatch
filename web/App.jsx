@@ -2,10 +2,14 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { PRESETS, findTech, searchCatalog, splitEntry } from '../src/core/catalog.mjs';
-import { buildDigest, buildMarkdownDigest, SEVERITY_RANK } from '../src/core/digest.mjs';
+import { buildDigest, buildMarkdownDigest } from '../src/core/digest.mjs';
+import { parseManifest, manifestToStackEntries } from '../src/core/import-stack.mjs';
+import { selectItems, matchesFilter, FILTERS, SORTS } from './lib/digest-view.js';
+import { buildReport, downloadReport } from './lib/report.js';
 import { indexKev } from '../src/core/sources/kev.mjs';
 // three.js is heavy and only the hero needs it: load the scene as its own chunk.
 const ShieldScene = lazy(() => import('./components/ShieldScene.jsx'));
+import { SceneBoundary, supportsWebGL } from './components/SceneBoundary.jsx';
 import {
   SOURCE_LABEL,
   MATCH_LABEL,
@@ -16,6 +20,7 @@ import {
 } from './lib/format.js';
 
 const DATA_DIR = 'data';
+const PAGE = 40;
 
 const stackParam = (stack) => stack.map((s) => (s.version ? `${s.id}@${s.version}` : s.id)).join(',');
 
@@ -59,6 +64,23 @@ function Severity({ severity }) {
   return <span className={`sev sev-${known ? severity : 'unknown'}`}>{known ? severity : 'unscored'}</span>;
 }
 
+function SceneFallback() {
+  // Shown when WebGL is unavailable: a still mark instead of an empty panel.
+  return (
+    <div className="scene scene-fallback" aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <path
+          d="M12 2.5 4.5 5.6v5.6c0 4.6 3.1 8.8 7.5 10.3 4.4-1.5 7.5-5.7 7.5-10.3V5.6L12 2.5Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+        />
+        <path d="M8.4 11.8l2.5 2.6 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </div>
+  );
+}
+
 function Toast({ message }) {
   return (
     <AnimatePresence>
@@ -90,7 +112,16 @@ export default function App() {
   const [openItem, setOpenItem] = useState(null);
   const [toast, setToast] = useState('');
   const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [techFilter, setTechFilter] = useState(null);
+  const [visible, setVisible] = useState(PAGE);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importName, setImportName] = useState('');
+  const [importNote, setImportNote] = useState('');
   const [booted, setBooted] = useState(false);
+  // Resolved once: a machine without WebGL gets the static panel, not a crash.
+  const [webgl] = useState(() => supportsWebGL());
 
   const notify = useCallback((message, ms = 2400) => {
     setToast(message);
@@ -223,23 +254,25 @@ export default function App() {
   }, [booted, stack, openItem, view]);
 
   /* derived ---------------------------------------------------------- */
-  const items = useMemo(() => {
-    let list = digest?.items ?? [];
-    if (filter === 'critical') list = list.filter((i) => i.severity === 'critical');
-    if (filter === 'high') list = list.filter((i) => i.severity === 'high');
-    if (filter === 'exploited') list = list.filter((i) => i.kev);
-    if (filter === 'mine') list = list.filter((i) => i.versionMatch === true);
-    const sorted = [...list];
-    if (sort === 'newest') sorted.sort((a, b) => new Date(b.published ?? 0) - new Date(a.published ?? 0));
-    else if (sort === 'severity')
-      sorted.sort(
-        (a, b) =>
-          (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) ||
-          new Date(b.published ?? 0) - new Date(a.published ?? 0),
-      );
-    else sorted.sort((a, b) => b.score - a.score || new Date(b.published ?? 0) - new Date(a.published ?? 0));
-    return sorted;
-  }, [digest, filter, sort]);
+  const items = useMemo(
+    () => selectItems(digest?.items, { filter, sort, query: search, techId: techFilter }),
+    [digest, filter, sort, search, techFilter],
+  );
+
+  // Any change to the view starts the list again from the top.
+  useEffect(() => {
+    setVisible(PAGE);
+  }, [filter, sort, search, techFilter, digest]);
+
+  const countFor = useCallback(
+    (key) => (digest?.items ?? []).filter((item) => matchesFilter(item, key)).length,
+    [digest],
+  );
+
+  const techName = useCallback(
+    (id) => digest?.stack?.find((s) => s.id === id)?.name ?? id,
+    [digest],
+  );
 
   const suggestions = useMemo(
     () => (query ? searchCatalog(query, 7).filter((t) => !stack.some((s) => s.id === t.id)) : []),
@@ -274,6 +307,38 @@ export default function App() {
     } catch {
       notify('Prebuilt digest missing, run a scan');
     }
+  };
+
+  const exportDigest = (format) => {
+    if (!digest) return;
+    try {
+      const name = downloadReport(buildReport(digest, { format, limit: 40 }));
+      notify(`Saved ${name}`);
+    } catch (error) {
+      notify(`Export failed: ${error.message}`, 4000);
+    }
+  };
+
+  const applyImport = (text, filename) => {
+    const result = parseManifest(text, filename ?? '');
+    if (result.error) {
+      setImportNote(result.error);
+      notify(result.error, 4000);
+      return;
+    }
+    const entries = manifestToStackEntries(result);
+    if (!entries.length) {
+      setImportNote(`Nothing in this file is in the catalog yet (${result.unmatched.slice(0, 3).map((u) => u.name).join(', ')}).`);
+      return;
+    }
+    setStack(toStack(entries));
+    const parts = [`Imported ${result.entries.length} technolog${result.entries.length === 1 ? 'y' : 'ies'}`];
+    if (result.withVersion) parts.push(`${result.withVersion} with a version`);
+    if (result.unmatched.length) parts.push(`${result.unmatched.length} package${result.unmatched.length === 1 ? '' : 's'} not in the catalog`);
+    if (result.ignored.length) parts.push(`${result.ignored.length} ignored`);
+    const note = `${parts.join(', ')}. Press Run scan to refresh the digest.`;
+    setImportNote(note);
+    notify(`Imported ${result.entries.length} technolog${result.entries.length === 1 ? 'y' : 'ies'}`, 3200);
   };
 
   const copyDigest = async () => {
@@ -356,9 +421,11 @@ export default function App() {
             ))}
           </div>
         </motion.div>
-        <Suspense fallback={<div className="scene" />}>
-          <ShieldScene nodes={stack.length || 5} />
-        </Suspense>
+        <SceneBoundary fallback={<SceneFallback />}>
+          <Suspense fallback={<div className="scene" />}>
+            {webgl ? <ShieldScene nodes={stack.length || 5} /> : <SceneFallback />}
+          </Suspense>
+        </SceneBoundary>
       </section>
 
       <main className="layout">
@@ -438,6 +505,47 @@ export default function App() {
               </div>
             </div>
 
+            <div className="import">
+              <button className="link-btn" onClick={() => setImportOpen((open) => !open)}>
+                {importOpen ? 'Hide import' : 'Import from a manifest'}
+              </button>
+              {importOpen && (
+                <div className="import-body">
+                  <p className="hint">
+                    package.json, requirements.txt, composer.json or Gemfile.lock. A range imports the lowest version it
+                    allows, so the version check stays honest.
+                  </p>
+                  <input
+                    className="import-file"
+                    type="file"
+                    accept=".json,.txt,.lock,.mod"
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      setImportName(file.name);
+                      setImportText(await file.text());
+                      setImportNote('');
+                    }}
+                  />
+                  <textarea
+                    className="import-text"
+                    rows={5}
+                    value={importText}
+                    placeholder="or paste the file contents here"
+                    onChange={(event) => {
+                      setImportText(event.target.value);
+                      setImportName('');
+                      setImportNote('');
+                    }}
+                  />
+                  <button className="btn" onClick={() => applyImport(importText, importName)} disabled={!importText.trim()}>
+                    Use this stack
+                  </button>
+                  {importNote && <p className="hint import-note">{importNote}</p>}
+                </div>
+              )}
+            </div>
+
             <button className="btn btn-primary" onClick={runScan} disabled={scanning}>
               {scanning ? 'Scanning...' : 'Run scan'}
             </button>
@@ -462,8 +570,14 @@ export default function App() {
               {(stats?.byTech ?? []).map((tech) => {
                 const max = Math.max(...(stats?.byTech ?? []).map((t) => t.count), 1);
                 return (
-                  <li key={tech.id}>
-                    <span className="cov-name">{tech.name}</span>
+                  <li key={tech.id} className={techFilter === tech.id ? 'is-active' : ''}>
+                    <button
+                      className="cov-btn"
+                      onClick={() => setTechFilter((current) => (current === tech.id ? null : tech.id))}
+                      title={tech.count ? `Show only ${tech.name}` : `${tech.name} has no advisories`}
+                      disabled={!tech.count}
+                    >
+                      <span className="cov-name">{tech.name}</span>
                     <span className="bar">
                       <motion.span
                         initial={{ width: 0 }}
@@ -471,7 +585,8 @@ export default function App() {
                         transition={{ duration: 0.6 }}
                       />
                     </span>
-                    <span className="count">{tech.count}</span>
+                      <span className="count">{tech.count}</span>
+                    </button>
                   </li>
                 );
               })}
@@ -481,6 +596,28 @@ export default function App() {
         </aside>
 
         <section className="content">
+          <div className="print-only">
+            <h1>Stack vulnerability digest</h1>
+            {digest ? (
+              <>
+                <p>
+                  Stack: {digest.stack.map((s) => `${s.name}${s.version ? ` ${s.version}` : ''}`).join(', ')}
+                </p>
+                <p>
+                  {digest.stats.total} advisories, {digest.stats.bySeverity.critical} critical, {digest.stats.exploited}{' '}
+                  exploited in the wild, {digest.stats.matchesVersion} affecting the declared version. Generated{' '}
+                  {formatDate(digest.generatedAt)}.
+                </p>
+                {(techFilter || filter !== 'all' || search) && (
+                  <p>
+                    Filtered view: {filter !== 'all' ? `${filter} ` : ''}
+                    {techFilter ? `only ${techName(techFilter)} ` : ''}
+                    {search ? `matching "${search}" ` : ''}({items.length} of {digest.stats.total} shown)
+                  </p>
+                )}
+              </>
+            ) : null}
+          </div>
           <AnimatePresence mode="wait">
             {view === 'digest' && (
               <motion.div
@@ -491,44 +628,87 @@ export default function App() {
                 transition={{ duration: 0.22 }}
               >
                 <div className="toolbar">
+                  <div className="toolbar-top">
+                    <input
+                      className="search"
+                      type="search"
+                      value={search}
+                      placeholder="Search a CVE, a technology, or words from the title"
+                      aria-label="Search the digest"
+                      onChange={(event) => setSearch(event.target.value)}
+                    />
+                    <div className="toolbar-right">
+                      <label className="sort">
+                        Sort
+                        <select value={sort} onChange={(event) => setSort(event.target.value)}>
+                          {SORTS.map(([key, label]) => (
+                            <option key={key} value={key}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="export">
+                        <button className="btn btn-ghost" onClick={() => exportDigest('markdown')} disabled={!digest}>
+                          Report .md
+                        </button>
+                        <button className="btn btn-ghost" onClick={() => exportDigest('csv')} disabled={!digest}>
+                          CSV
+                        </button>
+                        <button className="btn btn-ghost" onClick={() => exportDigest('json')} disabled={!digest}>
+                          JSON
+                        </button>
+                        <button className="btn btn-ghost" onClick={() => window.print()} disabled={!digest}>
+                          Print
+                        </button>
+                      </div>
+                      <button className="btn btn-ghost" onClick={copyDigest} disabled={!digest}>
+                        Copy digest
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="filters">
-                    {[
-                      ['all', 'All'],
-                      ['critical', 'Critical'],
-                      ['high', 'High'],
-                      ['exploited', 'Exploited'],
-                      ['mine', 'Affects my version'],
-                    ].map(([key, label]) => (
+                    {FILTERS.map(([key, label]) => (
                       <button
                         key={key}
                         className={`chip ${filter === key ? 'is-active' : ''}`}
                         onClick={() => setFilter(key)}
                       >
                         {label}
+                        {key !== 'all' && digest ? <span className="chip-count">{countFor(key)}</span> : null}
                       </button>
                     ))}
                   </div>
-                  <div className="toolbar-right">
-                    <label className="sort">
-                      Sort
-                      <select value={sort} onChange={(event) => setSort(event.target.value)}>
-                        <option value="risk">Risk score</option>
-                        <option value="newest">Newest</option>
-                        <option value="severity">Severity</option>
-                      </select>
-                    </label>
-                    <button className="btn btn-ghost" onClick={copyDigest}>
-                      Copy digest
-                    </button>
+
+                  <div className="list-status">
+                    <span>
+                      Showing <b>{Math.min(visible, items.length)}</b> of <b>{items.length}</b>
+                      {digest && items.length !== digest.items.length ? ` matching (${digest.items.length} in the digest)` : ''}
+                    </span>
+                    {techFilter ? (
+                      <button className="active-tech" onClick={() => setTechFilter(null)}>
+                        Only {techName(techFilter)} ×
+                      </button>
+                    ) : null}
+                    {digest?.errors?.length ? (
+                      <span className="source-warning">
+                        {digest.errors.length} source {digest.errors.length === 1 ? 'request' : 'requests'} failed:{' '}
+                        {digest.errors.map((error) => `${SOURCE_LABEL[error.source] ?? error.source} ${error.techId}`).join(', ')}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
                 <div className="list">
                   {!digest && <div className="empty">Loading the digest...</div>}
                   {digest && items.length === 0 && (
-                    <div className="empty">Nothing matches this filter. Try All, or widen the stack.</div>
+                    <div className="empty">
+                      Nothing matches this {search || techFilter || filter !== 'all' ? 'search' : 'filter'}. Try All, clear
+                      the search, or widen the stack.
+                    </div>
                   )}
-                  {items.slice(0, 40).map((item, index) => (
+                  {items.slice(0, visible).map((item, index) => (
                     <motion.button
                       key={item.key}
                       className="item"
@@ -567,8 +747,10 @@ export default function App() {
                       </div>
                     </motion.button>
                   ))}
-                  {items.length > 40 && (
-                    <div className="empty">Showing the top 40 of {items.length}. Narrow the filter to see more.</div>
+                  {items.length > visible && (
+                    <button className="btn btn-ghost loadmore" onClick={() => setVisible((current) => current + PAGE)}>
+                      Show {Math.min(PAGE, items.length - visible)} more
+                    </button>
                   )}
                 </div>
               </motion.div>

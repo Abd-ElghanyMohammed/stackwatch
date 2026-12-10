@@ -46,7 +46,7 @@ export function versionMatch(item, version) {
 // Used to decide which technology a merged CVE belongs to.
 const REASON_PRIORITY = { package: 3, cpe: 3, subject: 2, vendor: 1, mention: 1 };
 
-function mergeItems(items) {
+export function mergeItems(items) {
   const byKey = new Map();
   for (const item of items) {
     const key = item.cve || item.key;
@@ -54,6 +54,9 @@ function mergeItems(items) {
     if (!existing) {
       byKey.set(key, {
         ...item,
+        // One canonical key per advisory so links, dedupe and exports agree:
+        // a package advisory with a CVE alias is keyed by the CVE, not the GHSA id.
+        key,
         sources: [item.source],
         aliases: [...new Set(item.aliases ?? [])],
         techs: [{ id: item.techId, name: item.techName }],

@@ -58,3 +58,37 @@ The site is static. Push the repo to GitHub, enable Pages on the default branch,
 ## License
 
 MIT
+
+## Features
+
+- **Declare a stack, get a filtered digest.** 70 technologies across 12 categories, five
+  starter stacks, and a version field per technology. Advisories that do not concern the
+  declared stack are dropped before ranking.
+- **Import the stack you already have.** Paste or drop `package.json`, `requirements.txt`,
+  `composer.json` or `Gemfile.lock` and the picker fills itself. A range imports the lowest
+  version it allows, so the version check stays honest.
+- **Ranked, explainable items.** Severity, CISA KEV exploitation, whether your declared
+  version falls inside the affected range, CVSS, and recency. Every item shows the reason
+  it was kept and the rule that matched it.
+- **Search and drill down.** Free-text search over CVE ids, technologies and titles, one
+  click on a technology in the coverage strip to see only its advisories, and an "affects my
+  version" filter.
+- **Export the digest.** Markdown report, CSV, JSON, and a print/PDF layout that carries the
+  stack and the counts onto the page.
+- **Weekly view** of the last 12 weeks, and a sources page explaining where each field comes
+  from.
+
+## Tests
+
+```bash
+npm test          # 121 checks: engine, data files, view logic, reports, the server, and the UI in a real browser
+```
+
+The suite covers the parts that are easy to get wrong: version comparison and OSV ranges,
+CVSS scoring, the NVD relevance gate (plugin CVEs and lookalike products must be dropped),
+merge and de-duplication, ranking order, the weekly rollup, every shipped digest file, the
+manifest importers, the report builders, and the HTTP server's status codes, ETags,
+pagination and headers. `test/ui.test.mjs` drives the built site in headless Chrome: search,
+drill-down, filters, sorting, the detail drawer, all four exports, the import flow, and the
+390px layout. It skips itself if Chrome is not installed (`npx puppeteer browsers install
+chrome`).

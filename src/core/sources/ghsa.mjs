@@ -72,7 +72,10 @@ export function normalizeGhsa(adv, entry) {
       : [],
     fixedIn: vuln?.first_patched_version ? [vuln.first_patched_version] : [],
     versions: null,
-    refs: (adv.references ?? []).slice(0, 6).map((url) => ({ label: 'ADVISORY', url })),
+    refs: (adv.references ?? [])
+      .filter((url) => typeof url === 'string' && /^https?:\/\//.test(url))
+      .slice(0, 6)
+      .map((url) => ({ label: 'ADVISORY', url })),
     matchReason: 'package',
   };
 }
