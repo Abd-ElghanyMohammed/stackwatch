@@ -1,0 +1,40 @@
+name: Weekly vulnerability digest
+
+on:
+  schedule:
+    # Mondays 05:00 UTC - the weekly digest lands before the work week starts.
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build the digests
+        env:
+          # The default token is enough for the GitHub advisories API (5000 req/h).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional: an NVD API key raises the rate limit from 5 to 50 requests per 30s.
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: node bin/build-digest.mjs --ghsa
+
+      - name: Commit the refreshed data
+        run: |
+          git config user.name "stackwatch-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "No advisory changes this week."
+          else
+            git commit -m "chore: vulnerability digest $(date -u +%F)"
+            git push
+          fi

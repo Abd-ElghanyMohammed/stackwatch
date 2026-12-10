@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>StackWatch - stack-aware vulnerability digest</title>
+<meta name="description" content="Declare the stack you run. Get the CVEs and advisories that actually affect it, ranked by severity, exploitation and recency." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2.5 4.5 5.6v5.6c0 4.6 3.1 8.8 7.5 10.3 4.4-1.5 7.5-5.7 7.5-10.3V5.6L12 2.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M8.4 11.8l2.5 2.6 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>StackWatch</h1>
+      <p class="tagline">Stack-aware vulnerability digest</p>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab is-active" data-view="digest" role="tab">Digest</button>
+    <button class="tab" data-view="weekly" role="tab">Weekly</button>
+    <button class="tab" data-view="about" role="tab">Sources</button>
+  </nav>
+  <div class="topbar-actions">
+    <span class="status" id="status">Loading data...</span>
+    <button class="btn btn-ghost" id="refresh-btn" title="Re-run the scan against live feeds">Refresh live</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Your stack</h2>
+        <button class="link-btn" id="clear-btn" hidden>clear</button>
+      </div>
+      <div class="chips" id="stack-chips"></div>
+      <div class="picker">
+        <input id="tech-search" type="search" placeholder="Add a technology (nginx, Django, React...)" autocomplete="off" />
+        <div class="suggestions" id="suggestions" hidden></div>
+      </div>
+      <div class="presets">
+        <span class="presets-label">Starters</span>
+        <div class="preset-row" id="presets"></div>
+      </div>
+      <button class="btn btn-primary" id="scan-btn">Run scan</button>
+      <p class="hint">Version optional. When you give one, advisories are checked against it.</p>
+    </section>
+
+    <section class="panel" id="coverage-panel">
+      <div class="panel-head"><h2>Coverage</h2></div>
+      <ul class="coverage" id="coverage"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <div class="summary" id="summary"></div>
+
+    <div class="view" id="view-digest">
+      <div class="toolbar">
+        <div class="filters" id="filters">
+          <button class="chip is-active" data-filter="all">All</button>
+          <button class="chip" data-filter="critical">Critical</button>
+          <button class="chip" data-filter="high">High</button>
+          <button class="chip" data-filter="exploited">Exploited</button>
+          <button class="chip" data-filter="mine">Affects my version</button>
+        </div>
+        <div class="toolbar-right">
+          <label class="sort">
+            Sort
+            <select id="sort-select">
+              <option value="risk">Risk score</option>
+              <option value="newest">Newest</option>
+              <option value="severity">Severity</option>
+            </select>
+          </label>
+          <button class="btn btn-ghost" id="export-btn">Copy digest</button>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
+
+    <div class="view" id="view-weekly" hidden>
+      <div class="weekly" id="weekly"></div>
+    </div>
+
+    <div class="view" id="view-about" hidden>
+      <div class="panel about">
+        <h2>Where this comes from</h2>
+        <p>StackWatch reads public vulnerability data, keeps only what concerns the stack you declared, and ranks what is left. Nothing is hand-curated.</p>
+        <ul class="sources">
+          <li><strong>NVD / CVE</strong> - the CVE record of record, with CVSS v3.1 and v4 scores. Used for infrastructure (servers, databases, operating systems).</li>
+          <li><strong>GitHub Security Advisories</strong> - vendor advisories for open-source packages, including the vulnerable version range and the first patched version.</li>
+          <li><strong>OSV.dev</strong> - package advisories for npm, PyPI, Packagist, Maven, RubyGems, NuGet, Go and crates.io, with machine-readable affected ranges.</li>
+          <li><strong>CISA KEV</strong> - the catalog of vulnerabilities known to be exploited in the wild. A KEV hit is the reason to patch today.</li>
+        </ul>
+        <h2>How the ranking works</h2>
+        <p>Each advisory scores on severity (critical 100 to low 25), a CISA KEV hit (+60), whether your declared version falls inside the affected range (+45), CVSS base score, and how recently it was published (up to +25 in the first week). Duplicates across feeds are merged by CVE or GHSA ID, so one bug appears once with every source attached.</p>
+        <h2>How matching works</h2>
+        <p>Package technologies are matched by exact package name and ecosystem, so the result is precise. Infrastructure technologies are matched by CVE configuration (CPE) where NVD publishes one, otherwise by the advisory text naming the product as its subject. Every item shows which rule matched it, so you can judge it yourself.</p>
+        <p class="fineprint">Data is fetched from the public feeds listed above at build time. Rate limits on the free NVD tier are respected by spacing requests; the scheduled build can use an API key for a wider window.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="drawer" id="drawer" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <article class="drawer-panel" id="drawer-panel" aria-live="polite"></article>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>
