@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { describeRanges, relativeDate, formatDate, markdownish, SOURCE_LABEL, MATCH_LABEL } from '../web/lib/format.js';
+import { describeRanges, relativeDate, formatDate, markdownish, safeHref, SOURCE_LABEL, MATCH_LABEL } from '../web/lib/format.js';
 
 test('describeRanges turns OSV events into readable ranges', () => {
   const item = {
@@ -60,4 +60,15 @@ test('labels cover every source and match reason the engine emits', () => {
   for (const reason of ['package', 'cpe', 'subject', 'vendor', 'mention']) {
     assert.ok(MATCH_LABEL[reason], `missing label for ${reason}`);
   }
+});
+
+test('safeHref lets http(s) through and refuses everything else', () => {
+  assert.equal(safeHref('https://nginx.org/advisories'), 'https://nginx.org/advisories');
+  assert.equal(safeHref('http://example.com/a?b=1'), 'http://example.com/a?b=1');
+  assert.equal(safeHref('javascript:alert(1)'), null);
+  assert.equal(safeHref('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(safeHref('vbscript:msgbox'), null);
+  assert.equal(safeHref('  HTTPS://Example.com/x  '), 'HTTPS://Example.com/x');
+  assert.equal(safeHref(null), null);
+  assert.equal(safeHref(undefined), null);
 });

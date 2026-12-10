@@ -27,6 +27,12 @@ export function relativeDate(value) {
   return `${Math.round(days / 365)}y ago`;
 }
 
+/** Only http(s) links from feed data are ever rendered as a link. */
+export function safeHref(url) {
+  const text = String(url ?? '').trim();
+  return /^https?:\/\//i.test(text) ? text : null;
+}
+
 export function describeRanges(item) {
   const out = [];
   for (const affected of item.affected ?? []) {

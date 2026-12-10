@@ -11,6 +11,7 @@ import { indexKev } from '../src/core/sources/kev.mjs';
 const ShieldScene = lazy(() => import('./components/ShieldScene.jsx'));
 import { SceneBoundary, supportsWebGL } from './components/SceneBoundary.jsx';
 import {
+  safeHref,
   SOURCE_LABEL,
   MATCH_LABEL,
   formatDate,
@@ -997,7 +998,7 @@ function Drawer({ item, onClose }) {
             <ul className="refs">
               {(item.refs ?? []).slice(0, 8).map((ref) => (
                 <li key={ref.url}>
-                  <a href={ref.url} target="_blank" rel="noopener noreferrer">
+                  <a href={safeHref(ref.url) ?? '#'} target="_blank" rel="noopener noreferrer">
                     {ref.url}
                   </a>
                 </li>
